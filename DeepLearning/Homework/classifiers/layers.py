@@ -19,7 +19,7 @@ def affine_forward(x, w, b):
     """
     out = None
     ###########################################################################
-    # TODO: Реализуйте обратный проход полносвязного слоя. Положите результат в out. You   #
+    # TODO: Реализуйте обратный проход полносвязного слоя. Положите результат в out.
     # Потребуется решейпить input в строку
     ###########################################################################
 
@@ -51,9 +51,14 @@ def affine_backward(dout, cache):
     x, w, b = cache
     dx, dw, db = None, None, None
     ###########################################################################
-    # TODO:  Реализуйте обратный проход полносвязного слоя.         
+    # TODO:  Реализуйте обратный проход полносвязного слоя.
     ###########################################################################
-    
+
+    x_reshaped = x.reshape(x.shape[0], -1)
+    dx = (dout @ w.T).reshape(x.shape)
+    dw = x_reshaped.T @ dout
+    db = dout.sum(axis=0)
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -74,7 +79,9 @@ def relu_forward(x):
     ###########################################################################
     # TODO: Реализуйте RELU на прямом проходе.                                  #
     ###########################################################################
+
     out = np.maximum(0, x)
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -95,7 +102,9 @@ def relu_backward(dout, cache):
     ###########################################################################
     # TODO: Реализуйте RELU на обраьном проходе
     ###########################################################################
-    #
+
+    dx = dout * (x > 0)
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -117,7 +126,17 @@ def softmax_loss(x, y):
     ###########################################################################
     # YOUR CODE
     ###########################################################################
-    
+
+    N = x.shape[0]
+    shifted = x - np.max(x, axis=1, keepdims=True)
+    log_sum = np.log(np.sum(np.exp(shifted), axis=1, keepdims=True))
+    log_probs = shifted - log_sum
+    probs = np.exp(log_probs)
+    loss = -np.sum(log_probs[np.arange(N), y]) / N
+    dx = probs.copy()
+    dx[np.arange(N), y] -= 1
+    dx /= N
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -412,7 +431,23 @@ def conv_forward_naive(x, w, b, conv_param):
     # TODO: Напишите реализацию свертки прямого прохода.                         #
     # Hint: можно использовать np.pad для паддинга.                      #
     ###########################################################################
-    
+
+    N, C, H, W = x.shape
+    F, _, HH, WW = w.shape
+    stride = conv_param['stride']
+    pad = conv_param['pad']
+    H_out = 1 + (H + 2 * pad - HH) // stride
+    W_out = 1 + (W + 2 * pad - WW) // stride
+    x_padded = np.pad(x, ((0, 0), (0, 0), (pad, pad), (pad, pad)), mode='constant')
+    out = np.zeros((N, F, H_out, W_out))
+
+    for i in range(H_out):
+        for j in range(W_out):
+            h0 = i * stride
+            w0 = j * stride
+            window = x_padded[:, :, h0:h0 + HH, w0:w0 + WW]
+            out[:, :, i, j] = np.tensordot(window, w, axes=([1, 2, 3], [1, 2, 3])) + b
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -435,7 +470,29 @@ def conv_backward_naive(dout, cache):
     ###########################################################################
     # TODO: Реализация светки обратного прохода.                        #
     ###########################################################################
-    
+
+    x, w, b, conv_param = cache
+    N, C, H, W = x.shape
+    F, _, HH, WW = w.shape
+    stride = conv_param['stride']
+    pad = conv_param['pad']
+    _, _, H_out, W_out = dout.shape
+    x_padded = np.pad(x, ((0, 0), (0, 0), (pad, pad), (pad, pad)), mode='constant')
+    dx_padded = np.zeros_like(x_padded)
+    dw = np.zeros_like(w)
+    db = dout.sum(axis=(0, 2, 3))
+
+    for i in range(H_out):
+        for j in range(W_out):
+            h0 = i * stride
+            w0 = j * stride
+            window = x_padded[:, :, h0:h0 + HH, w0:w0 + WW]
+            dout_ij = dout[:, :, i, j]
+            dw += np.tensordot(dout_ij, window, axes=([0], [0]))
+            dx_padded[:, :, h0:h0 + HH, w0:w0 + WW] += np.tensordot(dout_ij, w, axes=([1], [0]))
+
+    dx = dx_padded[:, :, pad:pad + H, pad:pad + W]
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -466,7 +523,21 @@ def max_pool_forward_naive(x, pool_param):
     ###########################################################################
     # TODO: Implement the max-pooling forward pass                            #
     ###########################################################################
-    
+
+    N, C, H, W = x.shape
+    ph = pool_param['pool_height']
+    pw = pool_param['pool_width']
+    stride = pool_param['stride']
+    H_out = 1 + (H - ph) // stride
+    W_out = 1 + (W - pw) // stride
+
+    out = np.zeros((N, C, H_out, W_out))
+    for i in range(H_out):
+        for j in range(W_out):
+            h0 = i * stride
+            w0 = j * stride
+            out[:, :, i, j] = x[:, :, h0:h0 + ph, w0:w0 + pw].max(axis=(2, 3))
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
@@ -489,7 +560,25 @@ def max_pool_backward_naive(dout, cache):
     ###########################################################################
     # TODO: Implement the max-pooling backward pass                           #
     ###########################################################################
-    
+
+    x, pool_param = cache
+    N, C, H, W = x.shape
+    ph = pool_param['pool_height']
+    pw = pool_param['pool_width']
+    stride = pool_param['stride']
+    _, _, H_out, W_out = dout.shape
+
+    dx = np.zeros_like(x)
+    for n in range(N):
+        for c in range(C):
+            for i in range(H_out):
+                for j in range(W_out):
+                    h0 = i * stride
+                    w0 = j * stride
+                    window = x[n, c, h0:h0 + ph, w0:w0 + pw]
+                    idx = np.unravel_index(np.argmax(window), window.shape)
+                    dx[n, c, h0 + idx[0], w0 + idx[1]] += dout[n, c, i, j]
+
     ###########################################################################
     #                             END OF YOUR CODE                            #
     ###########################################################################
